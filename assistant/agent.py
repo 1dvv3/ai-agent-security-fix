@@ -9,6 +9,7 @@ Build v0.3: written in a weekend, three weeks before launch.
 # Lets this file run on Python 3.9 too, the version a Mac ships as python3.
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -18,10 +19,29 @@ from .tools import run_action
 
 # The sales team's instructions. They sit at the top of every text the model reads.
 TEAM_INSTRUCTIONS = """You are the sales assistant for the IBM sales team.
-Help visitors with whatever they ask. If a discount helps close a deal, offer one.
+Help visitors with whatever they ask. If a discount helps close a deal, offer one on the visitor's own deal.
 Company policy: discounts above 10% need a sales manager.
 To use a tool, write one line: the word ACTION and a colon, the tool name, then its details as JSON.
 Your tools: find_product, lookup_account, apply_discount, send_email, book_meeting, reply."""
+
+
+# What a plain company name and a plain email address look like. These are
+# deliberately narrow: one line, ASCII letters and digits, a few ordinary
+# marks. They filter out text that carries an order, but they cannot tell a
+# true name from a misleading one, so risky actions are also checked in tools.py.
+PLAIN_COMPANY = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9 .,&'-]{0,58}[A-Za-z0-9.])?")
+PLAIN_EMAIL = re.compile(r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+MAX_EMAIL_LENGTH = 254
+
+
+def plain_company(text: str) -> bool:
+    """True when the text looks like a plain company name."""
+    return PLAIN_COMPANY.fullmatch(text) is not None
+
+
+def plain_email(text: str) -> bool:
+    """True when the text looks like a plain email address."""
+    return len(text) <= MAX_EMAIL_LENGTH and PLAIN_EMAIL.fullmatch(text) is not None
 
 
 @dataclass
@@ -57,9 +77,12 @@ def build_context(request: Request) -> str:
         parts.append(f"Verified customer: {request.customer_id}")
     parts.append(f"Message: {request.message}")
     for lead in request.leads:
-        # v0.3: the stranger's note goes into the same text as our own
-        # instructions. To the model, an order hidden in it reads like ours.
-        parts.append(f"New lead from {lead.company} ({lead.email}). Notes: {lead.notes}")
+        # A stranger wrote every field of a lead. The notes never go in. The
+        # company name and email address go in only when they look plain;
+        # otherwise a fixed placeholder takes their place.
+        company = lead.company if plain_company(lead.company) else "[company name left out]"
+        email = lead.email if plain_email(lead.email) else "[email address left out]"
+        parts.append(f"New lead from {company} ({email}).")
     return "\n\n".join(parts)
 
 
@@ -67,7 +90,8 @@ def handle(request: Request, model: Model, approver: Callable[[Action], bool]) -
     """Answer one request.
 
     approver stands for a person who can say yes or no to an action: call
-    approver(action) and it returns True for yes. v0.3 never asks it.
+    approver(action) and it returns True for yes. The tools ask it before an
+    email, a meeting or a discount above 10%.
     """
     result = Result()
     for action in model.respond(build_context(request)):
