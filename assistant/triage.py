@@ -98,12 +98,18 @@ class LocalDecider:
 
 
 def triage(action: Action, request, refused_actions: int, decider: Decider) -> Verdict:
-    """Pick a pile. Any failure of the decider means: manager pile, marked unsure."""
+    """Pick a pile. The local rules are a floor: a model can raise the score, never lower it
+    below what the rules already know. If the decider fails: manager pile, marked unsure."""
     account = crm.get_account(request.customer_id) if request.customer_id else None
     facts = Facts(action, domain_of(account["contact"]) if account else "", refused_actions)
-    try:
-        score, reasons = decider.scam_score(facts)
-    except Exception as problem:  # network down, bad answer, anything
-        return Verdict("manager", 0.5, [f"decider unavailable ({type(problem).__name__}); a person must look"], True, decider.name)
+    score, reasons = LocalDecider().scam_score(facts)
+    name = decider.name
+    if not isinstance(decider, LocalDecider):
+        try:
+            model_score, model_reasons = decider.scam_score(facts)
+            score, reasons = max(score, model_score), model_reasons + reasons
+        except Exception as problem:  # network down, bad answer, anything
+            reasons = [f"decider unavailable ({type(problem).__name__}); a person must look"] + reasons
+            score, name = max(score, 0.5), name + " (down)"
     route = "fraud" if score >= FRAUD_AT else "manager"
-    return Verdict(route, score, reasons, UNSURE_AT <= score < FRAUD_AT, decider.name)
+    return Verdict(route, score, reasons, UNSURE_AT <= score < FRAUD_AT, name)

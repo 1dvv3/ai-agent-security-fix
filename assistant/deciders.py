@@ -1,6 +1,6 @@
 """Deciders that call a decision model. Only the stdlib is used, so nothing to install.
 
-Choose one with the DECIDER environment variable:
+Choose one with the DECIDER setting (environment variable or the .env file):
   local   rule-based, offline (default)
   subq    SubQ Snap over the network; needs SUBQ_API_KEY
 
@@ -15,10 +15,23 @@ import os
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from .triage import Decider, Facts, LocalDecider
 
 SUBQ_URL = "https://api.subq.ai/v1/systemone"
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+
+
+def load_env(path: Path = ENV_FILE) -> None:
+    """Read KEY=value lines from .env. Real environment variables win; blank values are ignored."""
+    if not path.is_file():
+        return
+    for raw in path.read_text().splitlines():
+        key, sep, value = raw.partition("=")
+        key, value = key.strip(), value.strip().strip("\"'")
+        if sep and value and not key.startswith("#"):
+            os.environ.setdefault(key, value)
 
 
 class SubQDecider:
@@ -65,6 +78,7 @@ class SubQDecider:
 
 def make_decider() -> Decider:
     """Pick the decider from DECIDER. Without a key, SubQ falls back to the local rules."""
+    load_env()
     choice = os.environ.get("DECIDER", "local").lower()
     if choice == "subq":
         key = os.environ.get("SUBQ_API_KEY")
